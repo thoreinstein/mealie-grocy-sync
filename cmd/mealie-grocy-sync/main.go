@@ -22,14 +22,26 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	listener, err := net.Listen("tcp", ":8080")
-	if err == nil {
-		err = run(ctx, os.Getenv, listener)
-	}
-	if err != nil {
+	if err := command(ctx, os.Args[1:], os.Getenv); err != nil {
 		fmt.Fprintln(os.Stderr, "mealie-grocy-sync:", err)
 		stop()
 		os.Exit(1)
+	}
+}
+
+// command runs the service, or the subcommand in args.
+func command(ctx context.Context, args []string, getenv func(string) string) error {
+	switch {
+	case len(args) == 0:
+		listener, err := net.Listen("tcp", ":8080")
+		if err != nil {
+			return err
+		}
+		return run(ctx, getenv, listener)
+	case len(args) == 1 && args[0] == "seed-foods":
+		return seedFoods(ctx, getenv, os.Stdout)
+	default:
+		return errors.New("usage: mealie-grocy-sync [seed-foods]")
 	}
 }
 
