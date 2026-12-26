@@ -1,0 +1,7 @@
+.direnv/
+.envrc.local
+.env
+result
+*.db
+*.db-wal
+*.db-shm
