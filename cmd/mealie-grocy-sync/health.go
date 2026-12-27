@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// newHandler serves the API. lastPoll holds the time of the last successful
+// newHandler serves the health check. lastPoll holds the time of the last successful
 // poll, and nil before the first one.
-func newHandler(db *sql.DB, lastPoll *atomic.Pointer[time.Time]) http.Handler {
+func newHandler(db *sql.DB, lastPoll *atomic.Pointer[time.Time]) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		health := struct {

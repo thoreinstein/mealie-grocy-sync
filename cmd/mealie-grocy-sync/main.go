@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/thoreinstein/mealie-grocy-sync/internal/api"
 	"github.com/thoreinstein/mealie-grocy-sync/internal/config"
 	"github.com/thoreinstein/mealie-grocy-sync/internal/deduct"
 	"github.com/thoreinstein/mealie-grocy-sync/internal/poll"
@@ -81,7 +82,9 @@ func run(ctx context.Context, getenv func(string) string, listener net.Listener)
 	}()
 	// The database closes only after the poll in progress has stopped.
 	defer func() { stopPolling(); <-polling }()
-	server := &http.Server{Handler: newHandler(db, &lastPoll), ReadHeaderTimeout: 10 * time.Second}
+	handler := newHandler(db, &lastPoll)
+	api.Add(handler, deductor)
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	slog.Info("started", "address", listener.Addr().String(), "dry_run", c.DryRun, "poll_interval", c.PollInterval, "time_zone", c.Location.String())

@@ -2,7 +2,7 @@
 
 Deducts the ingredients of cooked Mealie recipes from Grocy stock.
 
-The service polls Mealie for new cooks and answers `GET /health` on port 8080.
+The service polls Mealie for new cooks and serves an API on port 8080.
 A cook that needs no review is deducted from Grocy, or only logged when
 `DRY_RUN` is `true`.
 
@@ -39,7 +39,40 @@ the cook goes ahead:
 
 `deduction_log` has a row for each amount sent to Grocy, with the transaction
 ID that undoes it. The row is written before the request, and no deduction is
-ever sent twice. A cook handled in a dry run is not deducted later.
+ever repeated by itself. A cook handled in a dry run is not deducted later.
+
+## API
+
+Anyone who can reach the port can use it, so keep it on a private network.
+Changes sent by a web page on another site are refused. Requests and answers are
+JSON, and an error has an `error` message.
+
+| Request | |
+|---|---|
+| `GET /health` | Whether the database works, and when the last poll succeeded |
+| `GET /review` | The open items of `review_queue`, with the Mealie IDs a mapping needs |
+| `POST /review/{id}/resolve` | Closes an item. `action` is `dismiss`, `mark_resolved`, `deduct` or `consume` |
+| `POST /mappings` | Creates or replaces the mapping of a food and unit |
+| `POST /deductions/{id}/undo` | Puts a deduction back, by its ID in `deduction_log` |
+
+`deduct` is for an item that is a whole cook. It deducts the recipe as written,
+and ingredients it cannot deduct become items of their own.
+
+`consume` also needs a `grocy_product_id` and an `amount` in stock units, and
+answers with a `deduction_id`. If Grocy does not confirm it, the item stays open
+with the new reason.
+
+In a dry run, `deduct`, `consume` and undoing are refused.
+
+A mapping applies to later cooks. It does not settle items already in review.
+Leave `mealie_unit_id` out for lines without a unit. `mealie_food_name` is
+needed only for a food that has no mapping yet.
+
+```sh
+curl localhost:8080/mappings -d '{"mealie_food_id": "...", "mealie_unit_id": "...", "grocy_product_id": 7, "factor": 0.25}'
+curl localhost:8080/mappings -d '{"mealie_food_id": "...", "is_tracked": false}'
+curl localhost:8080/review/1/resolve -d '{"action": "consume", "grocy_product_id": 7, "amount": 0.5}'
+```
 
 ## Settings
 

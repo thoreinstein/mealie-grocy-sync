@@ -31,6 +31,8 @@ type Review struct {
 	Line     string
 	Quantity *float64
 	Reason   string
+	// FoodID and UnitID are the line's Mealie IDs, or empty.
+	FoodID, UnitID string
 }
 
 // Poller reads cook events from Mealie.
@@ -149,8 +151,7 @@ func (p *Poller) handle(ctx context.Context, event mealie.Event) error {
 		}
 	}
 	for _, review := range reviews {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO review_queue (mealie_event_id, recipe_id, recipe_slug, event_timestamp, ingredient_line, quantity, reason) VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?)`,
-			event.ID, event.RecipeID, slug, event.Timestamp.UTC().Format(timeFormat), review.Line, review.Quantity, review.Reason); err != nil {
+		if err := AddReview(ctx, tx, Cook{event.ID, event.RecipeID, slug, date}, event.Timestamp.UTC().Format(timeFormat), review); err != nil {
 			return err
 		}
 	}
@@ -159,4 +160,12 @@ func (p *Poller) handle(ctx context.Context, event mealie.Event) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// AddReview puts something about a cook in the review queue. The timestamp is
+// that of the cook's event.
+func AddReview(ctx context.Context, tx *sql.Tx, cook Cook, timestamp string, review Review) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO review_queue (mealie_event_id, recipe_id, recipe_slug, event_timestamp, ingredient_line, quantity, reason, mealie_food_id, mealie_unit_id) VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''))`,
+		cook.EventID, cook.RecipeID, cook.RecipeSlug, timestamp, review.Line, review.Quantity, review.Reason, review.FoodID, review.UnitID)
+	return err
 }

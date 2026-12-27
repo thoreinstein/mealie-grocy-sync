@@ -72,3 +72,29 @@ func TestConsumeFails(t *testing.T) {
 		})
 	}
 }
+
+func TestUndo(t *testing.T) {
+	for _, test := range []struct {
+		status int
+		body   string
+		ok     bool
+	}{
+		{204, "", true},
+		{400, `{"error_message":"This transaction was not found or already undone"}`, true},
+		{400, `{"error_message":"Booking has subsequent dependent bookings, undo not possible"}`, false},
+		{401, "", false},
+		{500, "", false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/api/stock/transactions/6b30/undo" || r.Header.Get("GROCY-API-KEY") != "secret" {
+				t.Errorf("request = %s %s", r.Method, r.URL)
+			}
+			w.WriteHeader(test.status)
+			w.Write([]byte(test.body))
+		}))
+		if err := Undo(t.Context(), server.URL, "secret", "6b30"); (err == nil) != test.ok {
+			t.Errorf("%d %s: error = %v", test.status, test.body, err)
+		}
+		server.Close()
+	}
+}
