@@ -24,6 +24,8 @@ type fixture struct {
 	*Deductor
 	lines    []string
 	consumed []string
+	// ids are the food and unit of each line sent to review.
+	ids []string
 	// answer replaces Grocy's usual answer for a product.
 	answer map[string]func(http.ResponseWriter)
 }
@@ -98,6 +100,7 @@ func (f *fixture) check(t *testing.T, consumed, review, log []string) {
 			quantity = fmt.Sprint(*r.Quantity)
 		}
 		lines = append(lines, r.Line+" | "+quantity+" | "+r.Reason)
+		f.ids = append(f.ids, r.FoodID+"/"+r.UnitID)
 	}
 	if !slices.Equal(lines, review) {
 		t.Errorf("review = %q, want %q", lines, review)
@@ -251,5 +254,19 @@ func TestDeductDryRun(t *testing.T) {
 	f.DryRun = true
 	for range 2 {
 		f.check(t, nil, []string{"1 new | 1 | unmapped_food"}, []string{"butter 0.125 dry_run -"})
+	}
+}
+
+func TestDeductSendsIDsToReview(t *testing.T) {
+	f := setUp(t, line("butter", "stick", "1", "1 stick butter"), line("new", "", "1", "1 new"), line("", "", "null", "a knob"),
+		line("butter", "tbsp", "1", "1 tbsp butter"), line("butter", "cup", "1", "1 cup butter"))
+	f.answer["7"] = func(w http.ResponseWriter) { w.WriteHeader(401) }
+	if _, err := f.Deduct(t.Context(), cook); err != nil {
+		t.Fatal(err)
+	}
+	f.check(t, f.consumed, []string{"1 stick butter | 1 | missing_unit_conversion", "1 new | 1 | unmapped_food", "a knob | none | unlinked_ingredient",
+		"1 tbsp butter; 1 cup butter | none | grocy_error"}, []string{"butter 0.53125 grocy_error -"})
+	if want := []string{"butter/stick", "new/", "/", "butter/"}; !slices.Equal(f.ids, want) {
+		t.Errorf("ids = %q, want %q", f.ids, want)
 	}
 }

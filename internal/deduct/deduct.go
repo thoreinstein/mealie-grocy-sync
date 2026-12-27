@@ -23,16 +23,16 @@ const (
 	noConversion    = "missing_unit_conversion"
 	missingQuantity = "missing_quantity"
 
-	insufficientStock = "insufficient_stock"
-	grocyError        = "grocy_error"
-	// unconfirmed means that Grocy may or may not have taken the stock.
-	unconfirmed = "unconfirmed"
+	InsufficientStock = "insufficient_stock"
+	GrocyError        = "grocy_error"
+	// Unconfirmed means that Grocy may or may not have taken the stock.
+	Unconfirmed = "unconfirmed"
 )
 
 // Other statuses in deduction_log.
 const (
 	pending  = "pending"
-	consumed = "consumed"
+	Consumed = "consumed"
 	dryRun   = "dry_run"
 )
 
@@ -95,15 +95,15 @@ func (d *Deductor) Deduct(ctx context.Context, cook poll.Cook) ([]poll.Review, e
 		if err != nil {
 			return nil, err
 		}
-		if status != consumed && status != dryRun {
+		if status != Consumed && status != dryRun {
 			reviews = append(reviews, review(status, x.lines...))
 		}
 	}
 	return reviews, nil
 }
 
-// review describes lines that need a person. Several lines have no quantity
-// in common, so theirs is left out.
+// review describes lines of one food that need a person. Several lines have no
+// quantity or unit in common, so those are left out.
 func review(reason string, lines ...mealie.Ingredient) poll.Review {
 	var text []string
 	for _, line := range lines {
@@ -112,6 +112,12 @@ func review(reason string, lines ...mealie.Ingredient) poll.Review {
 	r := poll.Review{Line: strings.Join(text, "; "), Reason: reason}
 	if len(lines) == 1 && lines[0].HasQuantity() {
 		r.Quantity = lines[0].Quantity
+	}
+	if lines[0].Food != nil {
+		r.FoodID = lines[0].Food.ID
+	}
+	if len(lines) == 1 && lines[0].Unit != nil {
+		r.UnitID = lines[0].Unit.ID
 	}
 	return r
 }
@@ -174,45 +180,61 @@ func (d *Deductor) consume(ctx context.Context, cook poll.Cook, x *deduction) (s
 		cook.EventID, x.food, x.product).Scan(&id, &status)
 	switch {
 	case err == nil && status == pending:
-		return unconfirmed, d.finish(ctx, id, unconfirmed, "")
+		return Unconfirmed, d.finish(ctx, id, Unconfirmed, "")
 	case err == nil:
 		return status, nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", fmt.Errorf("read the deduction log: %w", err)
 	}
+	_, status, err = d.Take(ctx, Deduction{cook, x.food, x.product, x.amount})
+	return status, err
+}
 
+// Deduction is an amount of a product, in stock units, to take for a cook.
+// Food is empty when it is not known.
+type Deduction struct {
+	Cook    poll.Cook
+	Food    string
+	Product int64
+	Amount  float64
+}
+
+// Take logs a deduction, sends it to Grocy and returns its ID and status in
+// deduction_log. It does not check whether the cook already has it.
+func (d *Deductor) Take(ctx context.Context, x Deduction) (int64, string, error) {
 	// Adding up fractions leaves noise that Grocy would keep as stock.
-	amount := math.Round(x.amount*1e6) / 1e6
-	status = pending
+	amount := math.Round(x.Amount*1e6) / 1e6
+	var id int64
+	status := pending
 	if d.DryRun {
 		status = dryRun
 	}
-	if err := d.DB.QueryRowContext(ctx, `INSERT INTO deduction_log (mealie_event_id, recipe_id, local_date, mealie_food_id, grocy_product_id, amount, status) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-		cook.EventID, cook.RecipeID, cook.LocalDate, x.food, x.product, amount, status).Scan(&id); err != nil {
-		return "", fmt.Errorf("write the deduction log: %w", err)
+	if err := d.DB.QueryRowContext(ctx, `INSERT INTO deduction_log (mealie_event_id, recipe_id, local_date, mealie_food_id, grocy_product_id, amount, status) VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?) RETURNING id`,
+		x.Cook.EventID, x.Cook.RecipeID, x.Cook.LocalDate, x.Food, x.Product, amount, status).Scan(&id); err != nil {
+		return 0, "", fmt.Errorf("write the deduction log: %w", err)
 	}
-	log := slog.With("recipe", cook.RecipeSlug, "date", cook.LocalDate, "product", x.product, "amount", amount)
+	log := slog.With("deduction", id, "recipe", x.Cook.RecipeSlug, "date", x.Cook.LocalDate, "product", x.Product, "amount", amount)
 	if d.DryRun {
 		log.Info("would deduct")
-		return status, nil
+		return id, status, nil
 	}
 
-	transaction, err := grocy.Consume(ctx, d.GrocyURL, d.GrocyAPIKey, x.product, amount)
+	transaction, err := grocy.Consume(ctx, d.GrocyURL, d.GrocyAPIKey, x.Product, amount)
 	switch {
 	case err == nil:
-		status = consumed
+		status = Consumed
 		log.Info("deducted", "transaction", transaction)
 	case errors.Is(err, grocy.ErrInsufficientStock):
-		status = insufficientStock
+		status = InsufficientStock
 	case errors.Is(err, grocy.ErrRejected):
-		status = grocyError
+		status = GrocyError
 	default:
-		status = unconfirmed
+		status = Unconfirmed
 	}
 	if err != nil {
 		log.Error("not deducted", "reason", status, "error", err)
 	}
-	return status, d.finish(ctx, id, status, transaction)
+	return id, status, d.finish(ctx, id, status, transaction)
 }
 
 func (d *Deductor) finish(ctx context.Context, id int64, status, transaction string) error {

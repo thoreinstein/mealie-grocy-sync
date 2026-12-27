@@ -229,17 +229,17 @@ func TestPollNeedsAStart(t *testing.T) {
 func TestPollQueuesLinesOfADeductedCook(t *testing.T) {
 	f := setUp(t)
 	quantity := 2.0
-	f.review = []Review{{Line: "2 cups milk", Quantity: &quantity, Reason: "unmapped_food"}, {Line: "salt", Reason: "missing_quantity"}}
+	f.review = []Review{{Line: "2 cups milk", Quantity: &quantity, Reason: "unmapped_food", FoodID: "milk", UnitID: "cup"}, {Line: "salt", Reason: "missing_quantity"}}
 	for range 2 {
 		f.poll(t, note("note", "As written.", evening))
 		f.check(t, []string{"note r1 2026-12-23"}, []string{"note slug-r1 unmapped_food needs_review", "note slug-r1 missing_quantity needs_review"})
 	}
-	var line, timestamp string
+	var line, timestamp, ids string
 	var got float64
-	if err := f.db.QueryRowContext(t.Context(), `SELECT ingredient_line, quantity, event_timestamp FROM review_queue WHERE id = 1`).Scan(&line, &got, &timestamp); err != nil {
+	if err := f.db.QueryRowContext(t.Context(), `SELECT ingredient_line, quantity, event_timestamp, mealie_food_id || mealie_unit_id FROM review_queue WHERE id = 1`).Scan(&line, &got, &timestamp, &ids); err != nil {
 		t.Fatal(err)
 	}
-	if line != "2 cups milk" || got != 2 || timestamp != "2026-12-23T22:30:00.000000Z" {
+	if line != "2 cups milk" || got != 2 || timestamp != "2026-12-23T22:30:00.000000Z" || ids != "milkcup" {
 		t.Errorf("row = %q, %v, %q", line, got, timestamp)
 	}
 }

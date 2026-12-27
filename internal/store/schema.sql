@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS review_queue (
     -- NULL when the whole cook needs review.
     ingredient_line TEXT,
     quantity        REAL,
+    -- What a mapping for the line needs. NULL when the line has none.
+    mealie_food_id  TEXT,
+    mealie_unit_id  TEXT,
     reason          TEXT NOT NULL,
     status          TEXT NOT NULL DEFAULT 'needs_review',
     created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -54,7 +57,8 @@ CREATE TABLE IF NOT EXISTS deduction_log (
     mealie_event_id      TEXT NOT NULL,
     recipe_id            TEXT NOT NULL,
     local_date           TEXT NOT NULL,
-    mealie_food_id       TEXT NOT NULL,
+    -- NULL when a person deducted it for a line or cook without a food.
+    mealie_food_id       TEXT,
     grocy_product_id     INTEGER NOT NULL,
     amount               REAL NOT NULL,
     status               TEXT NOT NULL DEFAULT 'pending',
