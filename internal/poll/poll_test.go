@@ -32,6 +32,7 @@ type fixture struct {
 	events   []event
 	filter   string
 	deducted []string
+	review   []Review
 }
 
 func setUp(t *testing.T) *fixture {
@@ -59,9 +60,9 @@ func setUp(t *testing.T) *fixture {
 	f.Poller = &Poller{
 		DB: db, MealieURL: server.URL, MealieToken: "x", Location: location,
 		StartAfter: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
-		Deduct: func(_ context.Context, cook Cook) error {
+		Deduct: func(_ context.Context, cook Cook) ([]Review, error) {
 			f.deducted = append(f.deducted, cook.EventID+" "+cook.RecipeID+" "+cook.LocalDate)
-			return nil
+			return f.review, nil
 		},
 	}
 	return f
@@ -190,9 +191,9 @@ func TestPollFilter(t *testing.T) {
 func TestPollRetriesAFailedDeduction(t *testing.T) {
 	f := setUp(t)
 	deduct := f.Deduct
-	f.Deduct = func(context.Context, Cook) error { return errors.New("no Grocy") }
+	f.Deduct = func(context.Context, Cook) ([]Review, error) { return nil, errors.New("no Mealie") }
 	f.events = []event{note("note", "As written.", evening), automatic("auto")}
-	if err := f.Poll(t.Context()); err == nil || !strings.Contains(err.Error(), "no Grocy") {
+	if err := f.Poll(t.Context()); err == nil || !strings.Contains(err.Error(), "no Mealie") {
 		t.Fatalf("error = %v", err)
 	}
 	f.check(t, nil, nil)
@@ -222,5 +223,23 @@ func TestPollNeedsAStart(t *testing.T) {
 	f.StartAfter = time.Time{}
 	if err := f.CheckStart(t.Context()); err != nil {
 		t.Errorf("error = %v after a poll", err)
+	}
+}
+
+func TestPollQueuesLinesOfADeductedCook(t *testing.T) {
+	f := setUp(t)
+	quantity := 2.0
+	f.review = []Review{{Line: "2 cups milk", Quantity: &quantity, Reason: "unmapped_food"}, {Line: "salt", Reason: "missing_quantity"}}
+	for range 2 {
+		f.poll(t, note("note", "As written.", evening))
+		f.check(t, []string{"note r1 2026-12-23"}, []string{"note slug-r1 unmapped_food needs_review", "note slug-r1 missing_quantity needs_review"})
+	}
+	var line, timestamp string
+	var got float64
+	if err := f.db.QueryRowContext(t.Context(), `SELECT ingredient_line, quantity, event_timestamp FROM review_queue WHERE id = 1`).Scan(&line, &got, &timestamp); err != nil {
+		t.Fatal(err)
+	}
+	if line != "2 cups milk" || got != 2 || timestamp != "2026-12-23T22:30:00.000000Z" {
+		t.Errorf("row = %q, %v, %q", line, got, timestamp)
 	}
 }
