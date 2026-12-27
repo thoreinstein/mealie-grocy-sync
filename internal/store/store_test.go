@@ -112,7 +112,7 @@ func TestNewMappingIsTrackedAndUnmapped(t *testing.T) {
 
 func TestEventIsProcessedOnce(t *testing.T) {
 	db := open(t, filepath.Join(t.TempDir(), "sync.db"))
-	const insert = `INSERT INTO processed_events (mealie_event_id, recipe_id, local_date, event_created_at) VALUES (?, 'r1', '2026-12-23', '2026-12-24T04:45:01Z')`
+	const insert = `INSERT INTO processed_events (mealie_event_id, recipe_id, local_date, event_created_at, automatic) VALUES (?, 'r1', '2026-12-23', '2026-12-24T04:45:01Z', 1)`
 	mustExec(t, db, insert, "e1")
 	if _, err := db.ExecContext(t.Context(), insert, "e1"); err == nil {
 		t.Error("the same event was accepted twice")
