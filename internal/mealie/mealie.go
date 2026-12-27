@@ -38,6 +38,37 @@ func Foods(ctx context.Context, base, token string) ([]Food, error) {
 	return foods, nil
 }
 
+// Ingredient is one line of a recipe.
+type Ingredient struct {
+	// Food and Unit are nil on a line that has none. A line without a food is
+	// not parsed, or is a section header.
+	Food     *Food    `json:"food"`
+	Unit     *Unit    `json:"unit"`
+	Quantity *float64 `json:"quantity"`
+	// Display is the whole line as Mealie shows it.
+	Display string `json:"display"`
+}
+
+// Unit is the unit of an ingredient.
+type Unit struct {
+	ID string `json:"id"`
+}
+
+// HasQuantity reports whether the line says how much. Mealie saves a line
+// without a quantity as either null or zero.
+func (i Ingredient) HasQuantity() bool { return i.Quantity != nil && *i.Quantity > 0 }
+
+// Ingredients returns the ingredient lines of the recipe with an ID.
+func Ingredients(ctx context.Context, base, token, id string) ([]Ingredient, error) {
+	var recipe struct {
+		Ingredients []Ingredient `json:"recipeIngredient"`
+	}
+	if err := get(ctx, base, token, "api/recipes/"+url.PathEscape(id), nil, &recipe); err != nil {
+		return nil, fmt.Errorf("read the ingredients of recipe %s from Mealie: %w", id, err)
+	}
+	return recipe.Ingredients, nil
+}
+
 // CookEvents returns the cooks logged at or after since, in no set order.
 func CookEvents(ctx context.Context, base, token, since string) ([]Event, error) {
 	events, err := list[Event](ctx, base, token, "api/recipes/timeline/events", url.Values{

@@ -25,6 +25,14 @@ type Cook struct {
 	LocalDate  string
 }
 
+// Review is something a person has to settle.
+type Review struct {
+	// Line is an ingredient line, or empty when the whole cook needs review.
+	Line     string
+	Quantity *float64
+	Reason   string
+}
+
 // Poller reads cook events from Mealie.
 type Poller struct {
 	DB          *sql.DB
@@ -34,9 +42,10 @@ type Poller struct {
 	Location *time.Location
 	// StartAfter is where the first poll begins.
 	StartAfter time.Time
-	// Deduct handles a cook that needs no review. It runs again for the same
-	// event if it fails or the service stops before the event is recorded.
-	Deduct func(context.Context, Cook) error
+	// Deduct handles a cook that needs no review, and returns the ingredients
+	// that do. It runs again for the same event if it fails or the service
+	// stops before the event is recorded.
+	Deduct func(context.Context, Cook) ([]Review, error)
 }
 
 // CheckStart reports an error if there is nowhere to begin polling from.
@@ -108,9 +117,10 @@ func (p *Poller) handle(ctx context.Context, event mealie.Event) error {
 	if done {
 		return nil
 	}
-	var reason, slug string
+	var reviews []Review
+	var slug string
 	if !settled {
-		reason = automaticOnly
+		reason := automaticOnly
 		if !automatic {
 			reason = noteReason(note)
 		}
@@ -118,10 +128,10 @@ func (p *Poller) handle(ctx context.Context, event mealie.Event) error {
 		if slug, err = mealie.RecipeSlug(ctx, p.MealieURL, p.MealieToken, event.RecipeID); err != nil {
 			return err
 		}
-		if reason == "" {
-			if err := p.Deduct(ctx, Cook{event.ID, event.RecipeID, slug, date}); err != nil {
-				return fmt.Errorf("deduct: %w", err)
-			}
+		if reason != "" {
+			reviews = []Review{{Reason: reason}}
+		} else if reviews, err = p.Deduct(ctx, Cook{event.ID, event.RecipeID, slug, date}); err != nil {
+			return fmt.Errorf("deduct: %w", err)
 		}
 	}
 
@@ -138,9 +148,9 @@ func (p *Poller) handle(ctx context.Context, event mealie.Event) error {
 			return err
 		}
 	}
-	if reason != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO review_queue (mealie_event_id, recipe_id, recipe_slug, event_timestamp, reason) VALUES (?, ?, ?, ?, ?)`,
-			event.ID, event.RecipeID, slug, event.Timestamp.UTC().Format(timeFormat), reason); err != nil {
+	for _, review := range reviews {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO review_queue (mealie_event_id, recipe_id, recipe_slug, event_timestamp, ingredient_line, quantity, reason) VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?)`,
+			event.ID, event.RecipeID, slug, event.Timestamp.UTC().Format(timeFormat), review.Line, review.Quantity, review.Reason); err != nil {
 			return err
 		}
 	}

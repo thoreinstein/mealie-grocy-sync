@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/thoreinstein/mealie-grocy-sync/internal/config"
+	"github.com/thoreinstein/mealie-grocy-sync/internal/deduct"
 	"github.com/thoreinstein/mealie-grocy-sync/internal/poll"
 	"github.com/thoreinstein/mealie-grocy-sync/internal/store"
 )
@@ -59,14 +60,13 @@ func run(ctx context.Context, getenv func(string) string, listener net.Listener)
 	}
 	defer db.Close()
 
+	deductor := &deduct.Deductor{
+		DB: db, MealieURL: c.MealieURL, MealieToken: c.MealieToken,
+		GrocyURL: c.GrocyURL, GrocyAPIKey: c.GrocyAPIKey, DryRun: c.DryRun,
+	}
 	poller := &poll.Poller{
 		DB: db, MealieURL: c.MealieURL, MealieToken: c.MealieToken,
-		Location: c.Location, StartAfter: c.StartAfter,
-		// Deducting from Grocy is not built yet.
-		Deduct: func(_ context.Context, cook poll.Cook) error {
-			slog.Info("cook ready to deduct", "recipe", cook.RecipeSlug, "date", cook.LocalDate)
-			return nil
-		},
+		Location: c.Location, StartAfter: c.StartAfter, Deduct: deductor.Deduct,
 	}
 	if err := poller.CheckStart(ctx); err != nil {
 		return err
