@@ -56,8 +56,13 @@ func TestHealth(t *testing.T) {
 }
 
 func TestRunServesUntilStopped(t *testing.T) {
+	mealie := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"total":0,"items":[]}`)
+	}))
+	defer mealie.Close()
 	env := map[string]string{
-		"MEALIE_URL": "http://mealie", "MEALIE_TOKEN": "x",
+		"START_AFTER_CREATED_AT": "2026-12-26T00:00:00Z",
+		"MEALIE_URL":             mealie.URL, "MEALIE_TOKEN": "x",
 		"GROCY_URL": "http://grocy", "GROCY_API_KEY": "x",
 		"TZ": "America/New_York", "DB_PATH": filepath.Join(t.TempDir(), "sync.db"),
 	}
@@ -70,16 +75,26 @@ func TestRunServesUntilStopped(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, func(name string) string { return env[name] }, listener) }()
 
-	response, err := http.Get("http://" + listener.Addr().String() + "/health")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	if _, err := io.Copy(io.Discard, response.Body); err != nil {
-		t.Fatal(err)
-	}
-	if response.StatusCode != 200 {
-		t.Errorf("status = %d", response.StatusCode)
+	// Health shows the first poll once it is done.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		response, err := http.Get("http://" + listener.Addr().String() + "/health")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.StatusCode != 200 {
+			t.Errorf("status = %d", response.StatusCode)
+		}
+		if !strings.Contains(string(body), `"last_successful_poll":null`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no poll")
+		}
 	}
 
 	stop()
@@ -101,5 +116,20 @@ func TestRunRefusesBadConfig(t *testing.T) {
 	defer listener.Close()
 	if err := run(t.Context(), func(string) string { return "" }, listener); err == nil {
 		t.Error("no error")
+	}
+}
+
+func TestRunNeedsAStartingPoint(t *testing.T) {
+	env := map[string]string{
+		"MEALIE_URL": "http://mealie", "MEALIE_TOKEN": "x",
+		"GROCY_URL": "http://grocy", "GROCY_API_KEY": "x",
+		"TZ": "America/New_York", "DB_PATH": filepath.Join(t.TempDir(), "sync.db"),
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), func(name string) string { return env[name] }, listener); err == nil || !strings.Contains(err.Error(), "START_AFTER_CREATED_AT") {
+		t.Errorf("error = %v", err)
 	}
 }

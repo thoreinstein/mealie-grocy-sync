@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS processed_events (
     recipe_id        TEXT NOT NULL,
     local_date       TEXT NOT NULL,
     event_created_at TEXT NOT NULL,
+    -- 1 for an event from the nightly meal plan job, which logs planned recipes
+    -- whether or not they were cooked.
+    automatic        INTEGER NOT NULL,
     processed_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 ) STRICT;
 

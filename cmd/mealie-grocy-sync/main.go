@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/thoreinstein/mealie-grocy-sync/internal/config"
+	"github.com/thoreinstein/mealie-grocy-sync/internal/poll"
 	"github.com/thoreinstein/mealie-grocy-sync/internal/store"
 )
 
@@ -58,7 +59,28 @@ func run(ctx context.Context, getenv func(string) string, listener net.Listener)
 	}
 	defer db.Close()
 
+	poller := &poll.Poller{
+		DB: db, MealieURL: c.MealieURL, MealieToken: c.MealieToken,
+		Location: c.Location, StartAfter: c.StartAfter,
+		// Deducting from Grocy is not built yet.
+		Deduct: func(_ context.Context, cook poll.Cook) error {
+			slog.Info("cook ready to deduct", "recipe", cook.RecipeSlug, "date", cook.LocalDate)
+			return nil
+		},
+	}
+	if err := poller.CheckStart(ctx); err != nil {
+		return err
+	}
+
 	var lastPoll atomic.Pointer[time.Time]
+	pollCtx, stopPolling := context.WithCancel(ctx)
+	polling := make(chan struct{})
+	go func() {
+		defer close(polling)
+		pollEvery(pollCtx, c.PollInterval, poller, &lastPoll)
+	}()
+	// The database closes only after the poll in progress has stopped.
+	defer func() { stopPolling(); <-polling }()
 	server := &http.Server{Handler: newHandler(db, &lastPoll), ReadHeaderTimeout: 10 * time.Second}
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
@@ -71,5 +93,27 @@ func run(ctx context.Context, getenv func(string) string, listener net.Listener)
 	}
 	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return errors.Join(server.Shutdown(shutdown), db.Close())
+	err = server.Shutdown(shutdown)
+	<-polling
+	return errors.Join(err, db.Close())
+}
+
+// pollEvery polls now and then once per interval until ctx is done. A failed
+// poll is logged and tried again at the next one.
+func pollEvery(ctx context.Context, interval time.Duration, poller *poll.Poller, lastPoll *atomic.Pointer[time.Time]) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if err := poller.Poll(ctx); err == nil {
+			now := time.Now()
+			lastPoll.Store(&now)
+		} else if ctx.Err() == nil {
+			slog.Error("poll", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
