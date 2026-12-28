@@ -10,12 +10,16 @@ A cook that needs no review is deducted from Grocy, or only logged when
 
 A recipe counts at most once per local day.
 
-- A cook note that mentions a substitution or a change of batch size goes to
-  `review_queue`. Any other cook note is ready to deduct.
+- A cook note that mentions a change of batch size goes to `review_queue`.
+- So does one that mentions a substitution, unless it names only untracked
+  ingredients of the recipe or the recipe has no tracked ones.
+- Any other cook note is ready to deduct.
 - Mealie's "I Made This" button counts as a cook note, even without any text.
 - The nightly meal plan job logs planned recipes whether or not they were
-  cooked. Its events go to `review_queue` unless a cook note covers the same
-  recipe and day, before or after.
+  cooked. Its events count as cooks after 24 hours, unless a cook note covers the
+  same recipe and day by then. If a note covers the day before or after instead,
+  the event goes to `review_queue`. A planned recipe that was not cooked is
+  deducted too, so undo it. A note written after the deduction is ignored.
 
 ## How a cook is deducted
 

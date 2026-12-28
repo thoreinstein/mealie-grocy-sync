@@ -57,7 +57,8 @@ type deduction struct {
 }
 
 // Deduct deducts every ingredient it can and returns those a person has to
-// settle. Calling it again for the same cook deducts nothing twice and returns
+// settle. If a swap may change what to deduct, it deducts nothing and returns the
+// whole cook. Calling it again for the same cook deducts nothing twice and returns
 // the same reviews. After an error, call it again to finish the cook.
 func (d *Deductor) Deduct(ctx context.Context, cook poll.Cook) ([]poll.Review, error) {
 	ingredients, err := mealie.Ingredients(ctx, d.MealieURL, d.MealieToken, cook.RecipeID)
@@ -66,6 +67,7 @@ func (d *Deductor) Deduct(ctx context.Context, cook poll.Cook) ([]poll.Review, e
 	}
 	var reviews []poll.Review
 	var deductions []*deduction
+	var tracked, untracked []string
 	for _, line := range ingredients {
 		m, reason, err := d.match(ctx, line)
 		if err != nil {
@@ -73,6 +75,15 @@ func (d *Deductor) Deduct(ctx context.Context, cook poll.Cook) ([]poll.Review, e
 		}
 		if reason != "" {
 			reviews = append(reviews, review(reason, line))
+		}
+		name := line.Display
+		if line.Food != nil {
+			name = line.Food.Name
+		}
+		if m != nil || reason != "" {
+			tracked = append(tracked, name)
+		} else {
+			untracked = append(untracked, name)
 		}
 		if m == nil {
 			continue
@@ -89,6 +100,9 @@ func (d *Deductor) Deduct(ctx context.Context, cook poll.Cook) ([]poll.Review, e
 		}
 		same.amount += m.amount
 		same.lines = append(same.lines, line)
+	}
+	if cook.SwapNote != "" && swapMatters(cook.SwapNote, tracked, untracked) {
+		return []poll.Review{{Reason: poll.Substitution}}, nil
 	}
 	for _, x := range deductions {
 		status, err := d.consume(ctx, cook, x)

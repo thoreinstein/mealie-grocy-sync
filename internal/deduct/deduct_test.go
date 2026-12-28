@@ -270,3 +270,26 @@ func TestDeductSendsIDsToReview(t *testing.T) {
 		t.Errorf("ids = %q, want %q", f.ids, want)
 	}
 }
+
+func TestDeductSwapNote(t *testing.T) {
+	named := func(food, line string) string {
+		return strings.Replace(line, `{"id":"`+food+`"}`, `{"id":"`+food+`","name":"`+food+`"}`, 1)
+	}
+	butter := named("butter", line("butter", "tbsp", "4", "4 tbsp butter"))
+	water := named("water", line("water", "cup", "1", "1 cup water"))
+	cook := cook
+	for note, deducts := range map[string]bool{"Milk instead of water.": true, "Oil instead of butter.": false} {
+		f := setUp(t, butter, water)
+		cook.SwapNote = note
+		reviews, err := f.Deduct(t.Context(), cook)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deducts != (len(f.consumed) == 1) || deducts != (len(reviews) == 0) {
+			t.Errorf("%q: consumed = %q, reviews = %v", note, f.consumed, reviews)
+		}
+		if !deducts && (len(reviews) != 1 || reviews[0] != (poll.Review{Reason: poll.Substitution})) {
+			t.Errorf("%q: reviews = %v", note, reviews)
+		}
+	}
+}
