@@ -5,8 +5,9 @@ import "regexp"
 // Reasons a cook goes to the review queue.
 const (
 	automaticOnly = "automatic_only"
-	substitution  = "substitution_note"
-	scaling       = "scaling_note"
+	// Substitution is for a swap that may change what to deduct.
+	Substitution = "substitution_note"
+	scaling      = "scaling_note"
 )
 
 var (
@@ -25,16 +26,16 @@ var (
 		`|[\d¼½¾⅓⅔]\s?[x×]([^\pL\d]|$)`)
 )
 
-// noteReason says why a cook note needs review, or returns "" when it
+// noteReason says why a cook note may need review, or returns "" when it
 // mentions no change of ingredients or batch size. It would rather send a
 // harmless note to review than miss a change.
 func noteReason(note string) string {
 	note = harmless.ReplaceAllString(note, "")
 	switch {
-	case substitutionWords.MatchString(note):
-		return substitution
 	case scalingWords.MatchString(note):
 		return scaling
+	case substitutionWords.MatchString(note):
+		return Substitution
 	}
 	return ""
 }
